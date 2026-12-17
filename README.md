@@ -12,7 +12,11 @@ The prices are close but not identical. Kalshi gives bins near the forward 3.7 p
 
 ## Data and method
 
-Each Kalshi event (series `KXINX`) splits the 16:00 ET close of the S&P 500 into 30 bins, most of them 25 points wide. Both markets are observed once a day at 12:00 ET. The Kalshi probability is the mid price of each bin, with unpriced bins counted as 0, scaled so that each day sums to 1. The options probability comes from call spreads on SPXW options expiring the same day: P(close > K) ≈ (C(K₁) - C(K₂)) / (K₂ - K₁), where K₁ < K < K₂ are the strikes around the bin edge K, and a bin's probability is the difference between its two edges. Below the forward, put prices are converted to call prices with put-call parity, C = P + F - K. Both sources are scored on the same days and bins with the Brier score, the average of (probability - result)². Confidence intervals come from a bootstrap that resamples whole days (10,000 samples).
+Each Kalshi event (series `KXINX`) splits the 16:00 ET close of the S&P 500 into 30 bins, most of them 25 points wide. Both markets are observed once a day at 12:00 ET. The Kalshi probability is the mid price of each bin, with unpriced bins counted as 0, scaled so that each day sums to 1. The options probability comes from call spreads on SPXW options expiring the same day:
+
+$$P(S > K) \approx \frac{C(K_1) - C(K_2)}{K_2 - K_1}, \qquad K_1 < K < K_2$$
+
+where $S$ is the 16:00 close and $K_1$, $K_2$ are the strikes around the bin edge $K$. A bin's probability is the difference between its two edges. Below the forward $F$, put prices are converted to call prices with put-call parity, $C = P + F - K$. Both sources are scored on the same days and bins with the Brier score, the average of (probability - result)². Confidence intervals come from a bootstrap that resamples whole days (10,000 samples).
 
 ## Charts
 
@@ -21,6 +25,8 @@ Each Kalshi event (series `KXINX`) splits the 16:00 ET close of the S&P 500 into
 Both sources stay close to the diagonal, and the intervals overlap in every group.
 
 ![Kalshi minus options probability by distance from the forward](results/difference_by_distance.png)
+
+Each bar shows how much more probability Kalshi gives than options, on average, to bins at a given distance from the noon forward: with mid prices (purple) and with bins without a bid set to 0 (green, check c).
 
 ## Robustness
 
@@ -32,7 +38,7 @@ Both sources stay close to the diagonal, and the intervals overlap in every grou
 | (b) Without bins with a bid-ask spread above 10 cents | 124 | 3,648 | 0.02164 | 0.02149 | +0.00016 | -0.00006 to +0.00037 |
 | (c) Bins without a bid count as 0 | 124 | 3,720 | 0.02399 | 0.02389 | +0.00010 | -0.00027 to +0.00050 |
 
-**Check (c), tick size:** Kalshi prices move in steps of 1 cent, so a bin quoted 0 bid / 1 ask gets a mid of 0.5%, however unlikely it is. These small amounts push the average daily sum of mids to 1.094, and scaling back to 1 then takes probability away from the centre. With bins without a bid set to 0, the average sum is 1.006 and the gap near the forward shrinks from -3.7 to -1.2 percentage points. The higher Kalshi prices more than 75 points from the forward disappear. What remains is a small shift from the centre to the bins 25 to 75 points away.
+**Check (c), bins without a bid:** a bin that nobody bids on still gets a mid of half its ask: 0.5% at Kalshi's minimum price of 1 cent, more when the ask is higher. Of the 3,720 bins scored, 1,277 have a price but no bid. Their asks are 1 cent (704 bins), 2 cents (366), 3 cents (165), 4 cents (26) or 5 cents and more (16). Together they add 0.088 to the average daily sum of mids of 1.094, and scaling each day back to 1 takes that probability away from the centre. The 1-cent bins alone add only 0.028, so the bins asking 2 cents or more matter most. With these bins set to 0, the average sum is 1.006 and the gap near the forward shrinks from -3.7 to -1.2 percentage points. Two of the 1,277 bins won, so no bid does not mean a probability of zero. The higher Kalshi prices more than 75 points from the forward disappear. What remains is a small shift from the centre to the bins 25 to 75 points away.
 
 One day (5 June 2026) is excluded for both sources, because Kalshi's winning bin had no price.
 
