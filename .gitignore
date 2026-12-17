@@ -1,0 +1,11 @@
+venv/
+.env
+__pycache__/
+
+# Raw and row-level data: Kalshi and Databento do not allow redistribution
+data/raw/
+data/processed/kalshi_kxinx.csv
+data/processed/spx_quotes.csv
+data/processed/spx_forward.csv
+data/processed/comparison.csv
+data/processed/exclusions.csv
