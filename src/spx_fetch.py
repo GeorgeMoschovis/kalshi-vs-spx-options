@@ -118,6 +118,21 @@ def get_forward(quotes):
     return strike + diff[strike]
 
 
+def process_day(client, day):
+    """Return the quotes around the forward, and the forward. None if no contracts expire."""
+    contracts = get_contracts(client, day)
+    if contracts.empty:
+        print(f"{day}  PROBLEM: no contracts expire on this day")
+        return None
+    quotes = get_quotes(client, day, contracts)
+    forward = get_forward(quotes)
+    quotes = quotes[(quotes["strike"] - forward).abs() <= STRIKE_RANGE].copy()
+    quotes.insert(0, "date", day.isoformat())
+    print(f"{day}  forward {forward:.2f}, {quotes['strike'].nunique()} strikes, "
+          f"{quotes['mid'].isna().sum()} of {len(quotes)} options without a full quote")
+    return quotes.sort_values(["strike", "type"]), {"date": day.isoformat(), "forward": round(forward, 4)}
+
+
 # ---------- Main ----------
 
 def parse_args():
@@ -127,14 +142,17 @@ def parse_args():
     return parser.parse_args()
 
 
-def main():
-    args = parse_args()
+def make_client():
     load_dotenv(ROOT / ".env")
     key = os.getenv("DATABENTO_API_KEY")
     if not key:
         raise SystemExit("DATABENTO_API_KEY is missing in .env")
-    client = db.Historical(key)
+    return db.Historical(key)
 
+
+def main():
+    args = parse_args()
+    client = make_client()
     kalshi = pd.read_csv(PROCESSED / "kalshi_kxinx.csv", usecols=["date"])
     days = [date.fromisoformat(d) for d in sorted(kalshi["date"].unique())]
     check_cost(client, days, args.max_cost)  # always for all dates, even with --date
@@ -143,31 +161,16 @@ def main():
             raise SystemExit(f"{args.date} is not in kalshi_kxinx.csv")
         days = [args.date]
 
-    all_quotes, forwards, failed = [], [], {}
-    for day in days:
-        contracts = get_contracts(client, day)
-        if contracts.empty:
-            failed[day] = "no contracts expire on this day"
-            print(f"{day}  PROBLEM: {failed[day]}")
-            continue
-        quotes = get_quotes(client, day, contracts)
-        forward = get_forward(quotes)
-        quotes = quotes[(quotes["strike"] - forward).abs() <= STRIKE_RANGE].copy()
-        quotes.insert(0, "date", day.isoformat())
-        all_quotes.append(quotes.sort_values(["strike", "type"]))
-        forwards.append({"date": day.isoformat(), "forward": round(forward, 4)})
-        print(f"{day}  forward {forward:.2f}, {quotes['strike'].nunique()} strikes, "
-              f"{quotes['mid'].isna().sum()} of {len(quotes)} options without a full quote")
-
-    if not all_quotes:
+    results = [result for day in days if (result := process_day(client, day))]
+    if not results:
         raise SystemExit("No data, nothing saved")
-    df = pd.concat(all_quotes)
+    df = pd.concat([quotes for quotes, _ in results])
     columns = ["date", "strike", "type", "bid", "ask", "mid", "quote_time_et"]
     df[columns].to_csv(PROCESSED / "spx_quotes.csv", index=False)
-    pd.DataFrame(forwards).to_csv(PROCESSED / "spx_forward.csv", index=False)
+    pd.DataFrame([forward for _, forward in results]).to_csv(PROCESSED / "spx_forward.csv", index=False)
 
     print("\n=== Sanity checks ===")
-    print(f"Days saved: {len(forwards)}, days with a problem: {len(failed)}")
+    print(f"Days saved: {len(results)}, days with a problem: {len(days) - len(results)}")
     print(f"Options without a full quote: {df['mid'].isna().sum()} of {len(df)}")
     print(f"Options with bid above ask: {(df['bid'] > df['ask']).sum()}")
 

@@ -5,8 +5,6 @@ Usage: python src/charts.py
 
 from pathlib import Path
 
-import matplotlib
-matplotlib.use("Agg")  # write files only, no window
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -58,7 +56,6 @@ def calibration_chart(df):
     for column, name, color in [("kalshi_prob", "Kalshi", KALSHI),
                                 ("options_prob", "SPXW options", OPTIONS)]:
         table = calibration_table(df, column)
-        print(f"\nCalibration, {name}\n{table.round(3).to_string()}")
         table = table[table["bins"] >= MIN_BINS]
         ax.vlines(table["predicted"], table["low"], table["high"], color=color, linewidth=1.5, alpha=0.55)
         ax.plot(table["predicted"], table["actual"], color=color, linewidth=2, marker="o",
@@ -73,7 +70,7 @@ def calibration_chart(df):
     titles(ax, "Calibration at 12:00 ET",
            f"{df['date'].nunique()} days, bins grouped in 10% steps (groups under {MIN_BINS} bins not shown). "
            "Vertical lines: 95% intervals")
-    fig.savefig(RESULTS / "calibration.png", dpi=160, bbox_inches="tight")
+    return fig
 
 
 def distance_chart(tables):
@@ -98,14 +95,19 @@ def distance_chart(tables):
     ax.legend(frameon=False, loc="lower left")
     titles(ax, "Most of the gap near the forward comes from bins without a bid",
            "Average probability per bin, Kalshi minus options. Vertical lines: 95% bootstrap intervals")
-    fig.savefig(RESULTS / "difference_by_distance.png", dpi=160, bbox_inches="tight")
+    return fig
 
 
 def main():
+    plt.switch_backend("Agg")  # write files only, no window
     RESULTS.mkdir(exist_ok=True)
-    calibration_chart(pd.read_csv(PROCESSED / "comparison.csv"))
-    distance_chart(pd.read_csv(PROCESSED / "brier_by_distance.csv"))
-    print(f"\nSaved 2 charts to {RESULTS.relative_to(ROOT)}")
+    charts = {
+        "calibration.png": calibration_chart(pd.read_csv(PROCESSED / "comparison.csv")),
+        "difference_by_distance.png": distance_chart(pd.read_csv(PROCESSED / "brier_by_distance.csv")),
+    }
+    for name, fig in charts.items():
+        fig.savefig(RESULTS / name, dpi=160, bbox_inches="tight")
+    print(f"Saved {len(charts)} charts to {RESULTS.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

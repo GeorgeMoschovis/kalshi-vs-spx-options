@@ -165,10 +165,33 @@ def price(candle, side, field):
     return to_float(values.get(f"{field}_dollars", values.get(field)))
 
 
+def read_prices(market, snapshot):
+    """Return the prices of the last candle at or before the snapshot, and a flag."""
+    end_ts = int(snapshot.timestamp())
+    candles = [c for c in get_candles(market, snapshot) if c["end_period_ts"] <= end_ts]
+    if not candles:
+        return {}, "no_candle"
+    candle = max(candles, key=lambda c: c["end_period_ts"])
+    bid, ask = price(candle, "yes_bid", "close"), price(candle, "yes_ask", "close")
+    # Last trade in this minute, otherwise the last trade before it
+    last = price(candle, "price", "close")
+    prices = {
+        "yes_bid": bid, "yes_ask": ask, "mid": round((bid + ask) / 2, 6),
+        "last_price": last if last is not None else price(candle, "price", "previous"),
+        # Contracts traded in this one minute
+        "volume": to_float(candle.get("volume_fp", candle.get("volume"))),
+    }
+    if bid == 0 and ask == 1:  # nobody is quoting, so a mid of 0.5 would be meaningless
+        return {**prices, "mid": None}, "empty_book"
+    return prices, ""
+
+
 def build_row(day, event_ticker, market, snapshot):
     """Build one CSV row: one bin on one day."""
-    row = dict.fromkeys(COLUMNS)
-    row.update({
+    prices, price_flag = read_prices(market, snapshot)
+    result = {"yes": 1, "no": 0}.get(market["result"])
+    flags = ["no_result" if result is None else "", price_flag]
+    return {
         "date": day.isoformat(),
         "event_ticker": event_ticker,
         "market_ticker": market["ticker"],
@@ -176,30 +199,10 @@ def build_row(day, event_ticker, market, snapshot):
         "bin_high": market.get("cap_strike"),    # empty for the highest bin ("greater")
         "strike_type": market["strike_type"],
         "snapshot_time_et": snapshot.isoformat(),
-        "result": {"yes": 1, "no": 0}.get(market["result"]),
-    })
-    flags = [] if row["result"] is not None else ["no_result"]
-
-    end_ts = int(snapshot.timestamp())
-    candles = [c for c in get_candles(market, snapshot) if c["end_period_ts"] <= end_ts]
-    if not candles:
-        flags.append("no_candle")
-    else:
-        candle = max(candles, key=lambda c: c["end_period_ts"])
-        bid, ask = price(candle, "yes_bid", "close"), price(candle, "yes_ask", "close")
-        row["yes_bid"], row["yes_ask"] = bid, ask
-        if bid == 0 and ask == 1:
-            flags.append("empty_book")  # nobody is quoting, so a mid of 0.5 would be meaningless
-        else:
-            row["mid"] = round((bid + ask) / 2, 6)
-        # Last trade in this minute, otherwise the last trade before it
-        last = price(candle, "price", "close")
-        row["last_price"] = last if last is not None else price(candle, "price", "previous")
-        # Contracts traded in this one minute
-        row["volume"] = to_float(candle.get("volume_fp", candle.get("volume")))
-
-    row["flag"] = ";".join(flags)
-    return row
+        **prices,
+        "result": result,
+        "flag": ";".join(f for f in flags if f),
+    }
 
 
 # ---------- Main ----------
@@ -247,6 +250,28 @@ def parse_args():
     return args
 
 
+def find_event(events, day):
+    """Return the event that settles at 16:00 ET, or None and the reason to skip the day."""
+    if day.weekday() >= 5:
+        return None, "weekend"
+    todays = events.get(day, [])
+    for settles, ticker in todays:
+        if (settles.hour, settles.minute) == (16, 0):
+            return (settles, ticker), None
+    if todays:
+        return None, f"early close (settles {', '.join(f'{s:%H:%M}' for s, _ in todays)})"
+    return None, "no event (holiday)"
+
+
+def fetch_day(day, event, snapshot_time):
+    """Return the rows of one day, lowest bin first."""
+    settles, event_ticker = event
+    markets = get_markets(event_ticker, settles)
+    markets.sort(key=lambda m: m.get("floor_strike") or float("-inf"))  # the "less" bin has no floor
+    snapshot = datetime.combine(day, snapshot_time, tzinfo=ET)
+    return [build_row(day, event_ticker, market, snapshot) for market in markets]
+
+
 def main():
     args = parse_args()
     events = get_events(args.end)
@@ -254,31 +279,15 @@ def main():
 
     for offset in range((args.end - args.start).days + 1):
         day = args.start + timedelta(days=offset)
-        if day.weekday() >= 5:
-            skipped[day] = "weekend"
-            continue
-
-        # Keep only the event that settles at 16:00 ET
-        todays = events.get(day, [])
-        match = [(s, ticker) for s, ticker in todays if (s.hour, s.minute) == (16, 0)]
-        if not match:
-            times = ", ".join(f"{s:%H:%M}" for s, _ in todays)
-            skipped[day] = f"early close (settles {times})" if todays else "no event (holiday)"
-            print(f"{day}  skipped: {skipped[day]}")
-            continue
-
-        settles, event_ticker = match[0]
-        markets = get_markets(event_ticker, settles)
-        if not markets:
-            skipped[day] = "event without markets"
-            print(f"{day}  skipped: {skipped[day]}")
-            continue
-
-        # Lowest bin first; the "less" bin has no floor
-        markets.sort(key=lambda m: m.get("floor_strike") or float("-inf"))
-        snapshot = datetime.combine(day, args.time, tzinfo=ET)
-        rows += [build_row(day, event_ticker, market, snapshot) for market in markets]
-        print(f"{day}  {event_ticker}: {len(markets)} bins")
+        event, reason = find_event(events, day)
+        day_rows = fetch_day(day, event, args.time) if event else []
+        if day_rows:
+            rows += day_rows
+            print(f"{day}  {event[1]}: {len(day_rows)} bins")
+        else:
+            skipped[day] = reason or "event without markets"
+            if reason != "weekend":
+                print(f"{day}  skipped: {skipped[day]}")
 
     df = pd.DataFrame(rows, columns=COLUMNS)
     df["result"] = df["result"].astype("Int64")  # keeps 1/0 as integers even if some are missing

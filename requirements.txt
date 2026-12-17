@@ -3,4 +3,6 @@ pandas
 python-dotenv
 databento
 matplotlib
+ipykernel
+nbconvert
 tzdata  # time zone database for zoneinfo on Windows

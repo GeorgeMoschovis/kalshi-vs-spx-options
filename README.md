@@ -8,6 +8,8 @@
 
 The prices are close but not identical. Kalshi gives bins near the forward 3.7 percentage points less than options do. About two thirds of that gap comes from how bins without a bid are priced, see check (c) below.
 
+**New here?** The notebook [notebooks/analysis.ipynb](notebooks/analysis.ipynb) walks through the whole project step by step, with all results and charts.
+
 ## Data and method
 
 Each Kalshi event (series `KXINX`) splits the 16:00 ET close of the S&P 500 into 30 bins, most of them 25 points wide. Both markets are observed once a day at 12:00 ET. The Kalshi probability is the mid price of each bin, with unpriced bins counted as 0, scaled so that each day sums to 1. The options probability comes from call spreads on SPXW options expiring the same day: P(close > K) ≈ (C(K₁) - C(K₂)) / (K₂ - K₁), where K₁ < K < K₂ are the strikes around the bin edge K, and a bin's probability is the difference between its two edges. Below the forward, put prices are converted to call prices with put-call parity, C = P + F - K. Both sources are scored on the same days and bins with the Brier score, the average of (probability - result)². Confidence intervals come from a bootstrap that resamples whole days (10,000 samples).
@@ -66,6 +68,12 @@ python src/kalshi_fetch.py --start 2026-06-01 --end 2026-11-30 --time 12:00
 python src/spx_fetch.py
 python src/compare.py
 python src/charts.py
+```
+
+To run the notebook again:
+
+```
+jupyter nbconvert --to notebook --execute --inplace notebooks/analysis.ipynb
 ```
 
 `spx_fetch.py` prints a cost estimate first and stops if it is above $25 (change this with `--max-cost`). Downloads are cached in `data/raw/`, so reruns are free. The aggregate results are in `data/processed/brier_overall.csv` and `data/processed/brier_by_distance.csv`.
